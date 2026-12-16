@@ -6,12 +6,17 @@ const fs = require('fs');
 const crypto = require('crypto');
 const Anthropic = require('@anthropic-ai/sdk').default;
 const prompts = require('./prompts');
+const auth = require('./auth');
+
+// Captured at startup: in sign-in mode these are removed so the SDK uses the `ant auth login` profile.
+const ENV_KEY = process.env.ANTHROPIC_API_KEY || '';
 
 const DATA_DIR = () => app.getPath('userData');
 const ROADMAPS_FILE = () => path.join(DATA_DIR(), 'roadmaps.json');
 const SETTINGS_FILE = () => path.join(DATA_DIR(), 'settings.json');
 
-const DEFAULT_SETTINGS = { model: 'claude-opus-5-5', effort: 'high', language: 'pt-BR', apiKeyEnc: null };
+// authMode: 'login' (Claude sign-in via `ant auth login`) or 'key' (API key). Unset = decide from what exists.
+const DEFAULT_SETTINGS = { model: 'claude-opus-5-5', effort: 'high', language: 'pt-BR', apiKeyEnc: null, authMode: null };
 // Models that accept the server-side refusal fallback in its "default" form.
 const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2']);
 
@@ -39,25 +44,43 @@ function getApiKey() {
   } catch { return null; }
 }
 
+function authMode() {
+  const s = loadSettings();
+  if (s.authMode) return s.authMode;
+  return s.apiKeyEnc ? 'key' : 'login';
+}
+
 function makeClient() {
-  const key = getApiKey();
-  // Without a saved key the SDK falls back to ANTHROPIC_API_KEY or an `ant auth login` profile.
-  return key ? new Anthropic({ apiKey: key }) : new Anthropic();
+  if (authMode() === 'key') {
+    const key = getApiKey() || ENV_KEY;
+    if (!key) throw new Error('NO_KEY');
+    return new Anthropic({ apiKey: key });
+  }
+  // Sign-in mode: with no key or token in the environment, the SDK reads the profile
+  // that `ant auth login` stored and refreshes its short-lived token by itself.
+  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_AUTH_TOKEN;
+  return new Anthropic();
 }
 
 const uid = () => crypto.randomUUID().slice(0, 8);
 
 // ---------- Claude helpers ----------
 function friendlyError(err) {
-  if (err instanceof Anthropic.AuthenticationError) return 'Chave de API inválida. Verifique em Configurações.';
+  const login = authMode() === 'login';
+  if (err instanceof Anthropic.AuthenticationError) {
+    return login ? 'Seu login do Claude expirou ou é inválido. Entre de novo em Configurações.' : 'Chave de API inválida. Verifique em Configurações.';
+  }
   if (err instanceof Anthropic.PermissionDeniedError) return 'Sua chave não tem permissão para este modelo.';
   if (err instanceof Anthropic.RateLimitError) return 'Limite de uso atingido. Aguarde um pouco e tente de novo.';
   if (err instanceof Anthropic.APIConnectionError) return 'Sem conexão com a API do Claude. Verifique sua internet.';
   if (err instanceof Anthropic.APIError) return `Erro da API (${err.status ?? '?'}): ${err.message}`;
   const msg = String(err && err.message || err);
-  if (/api key|apiKey|authentication|credentials/i.test(msg)) {
-    return 'Nenhuma credencial encontrada. Adicione sua chave da API em Configurações.';
+  if (msg === 'NO_KEY') return 'Nenhuma chave de API salva. Adicione uma em Configurações ou use "Entrar com Claude".';
+  if (/api key|apiKey|authentication|credentials|resolve auth/i.test(msg)) {
+    return 'Você ainda não entrou no Claude. Abra Configurações e clique em "Entrar com Claude".';
   }
+  if (/credit balance/i.test(msg)) return 'Sua organização no Claude Console está sem créditos. Adicione créditos em platform.claude.com.';
   return msg;
 }
 
@@ -201,16 +224,35 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.handle('settings:get', () => {
+  ipcMain.handle('settings:get', async () => {
     const { apiKeyEnc, ...rest } = loadSettings();
     const key = getApiKey();
+    const login = await auth.status().catch(() => ({ antInstalled: false, loggedIn: false, email: '' }));
+    const mode = authMode();
     return {
       ...rest,
+      authMode: mode,
+      login,
       hasKey: !!key,
       keyHint: key ? `${key.slice(0, 7)}…${key.slice(-4)}` : '',
-      hasEnvKey: !!process.env.ANTHROPIC_API_KEY,
+      hasEnvKey: !!ENV_KEY,
+      connected: mode === 'login' ? login.loggedIn : !!(key || ENV_KEY),
     };
   });
+
+  ipcMain.handle('auth:login', async (event) => {
+    const progress = (p) => { if (!event.sender.isDestroyed()) event.sender.send('auth:progress', p); };
+    try {
+      const res = await auth.login(progress);
+      if (res.ok) saveSettings({ ...loadSettings(), authMode: 'login' });
+      return res;
+    } catch (err) {
+      return { ok: false, error: String(err.message || err) };
+    }
+  });
+  ipcMain.handle('auth:code', (_e, code) => auth.sendCode(code));
+  ipcMain.handle('auth:cancel', () => auth.cancel());
+  ipcMain.handle('auth:logout', () => auth.logout());
   ipcMain.handle('settings:set', (_e, patch) => {
     const s = loadSettings();
     if ('apiKey' in patch) {

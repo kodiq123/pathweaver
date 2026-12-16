@@ -21,6 +21,17 @@ contextBridge.exposeInMainWorld('pw', {
       return () => ipcRenderer.removeListener('ai:event', fn);
     },
   },
+  auth: {
+    login: () => ipcRenderer.invoke('auth:login'),
+    sendCode: (code) => ipcRenderer.invoke('auth:code', code),
+    cancel: () => ipcRenderer.invoke('auth:cancel'),
+    logout: () => ipcRenderer.invoke('auth:logout'),
+    onProgress: (cb) => {
+      const fn = (_e, data) => cb(data);
+      ipcRenderer.on('auth:progress', fn);
+      return () => ipcRenderer.removeListener('auth:progress', fn);
+    },
+  },
   file: {
     export: (args) => ipcRenderer.invoke('file:export', args),
     import: () => ipcRenderer.invoke('file:import'),

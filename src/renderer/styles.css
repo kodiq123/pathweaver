@@ -414,3 +414,15 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px;
 .toast.ok i { color: var(--green); } .toast.err i { color: var(--red); } .toast i { font-style: normal; }
 
 .empty-state { display: grid; place-items: center; text-align: center; padding: 60px 20px; color: var(--muted); }
+
+/* ---------- auth options ---------- */
+.auth-opts { display: grid; gap: 8px; }
+.auth-opt { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; text-align: left; border: 1px solid var(--border); background: rgba(0,0,0,.2); transition: .15s; }
+.auth-opt:hover { border-color: var(--border-2); }
+.auth-opt.on { border-color: rgba(139,92,246,.75); background: rgba(139,92,246,.1); box-shadow: 0 0 0 3px rgba(139,92,246,.12); }
+.auth-ico { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--grad-soft); border: 1px solid var(--border); font-size: 16px; flex: none; }
+.auth-txt { flex: 1; display: grid; }
+.auth-txt b { font-size: 13.5px; }
+.auth-txt small { color: var(--muted); font-size: 12px; }
+.auth-state { font: 11px var(--mono); color: var(--dim); }
+.auth-state.ok { color: var(--green); }

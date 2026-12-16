@@ -52,15 +52,14 @@ npm start
 
 ### Connect Claude
 
-The AI features use the [Claude API](https://platform.claude.com). Set up access in **one** of these ways:
+The AI features use the [Claude API](https://platform.claude.com). No API key is needed:
 
-1. **In the app:** open **Config** (bottom-left, or `Ctrl+,`) and paste an API key from the [Claude Console](https://console.anthropic.com/settings/keys). It is stored encrypted on your machine.
-2. **Environment variable:** set `ANTHROPIC_API_KEY` before you launch the app.
-3. **Anthropic CLI:** run `ant auth login` once. The SDK picks up that profile automatically.
+1. **Sign in with Claude (recommended):** open **Config** (bottom-left, or `Ctrl+,`) and click **✦ Entrar com Claude**. The app runs Anthropic's official CLI (`ant auth login`), which opens the Claude Console sign-in in your browser. If the CLI isn't installed, the app first downloads it from [anthropics/anthropic-cli](https://github.com/anthropics/anthropic-cli/releases) into its own folder and checks the SHA-256. After you approve, the Anthropic SDK uses that sign-in and renews it automatically. The app never reads or stores the tokens.
+2. **API key:** in Config, switch to **Usar chave de API** and paste a key from the [Claude Console](https://platform.claude.com/settings/keys). It is stored encrypted on your machine. The `ANTHROPIC_API_KEY` environment variable also works.
 
-In Config you can also choose the model (**Claude Opus 5.5** by default, Sonnet 5.5, or Haiku 5.5), the effort level (how deeply Claude reasons) and the content language (Portuguese or English).
+In Config you can also choose the model (**Claude Opus 5.5** by default, Sonnet 5.5, or Haiku 5.5), the effort level and the content language (Portuguese or English).
 
-> API calls are billed to your Anthropic account. Generating a roadmap is a single streamed request.
+> The sign-in is a **Claude Console** account (API), separate from a claude.ai subscription. Usage is billed to that Console organization, just as with a key. Some claude.ai plans include monthly API credits you can claim on the Console.
 
 ### Build an installer
 
@@ -88,7 +87,8 @@ npm run dist:dir   # unpacked app, no installer
 
 ```
 src/
-  main.js          Electron main process: storage, API key, Claude calls (IPC)
+  main.js          Electron main process: storage, credentials, Claude calls (IPC)
+  auth.js          "Sign in with Claude" via the official ant CLI
   preload.js       Safe bridge between UI and main process
   prompts.js       Prompts + roadmap JSON schema
   renderer/
@@ -107,7 +107,7 @@ Your data lives in `%APPDATA%/PathWeaver/` (`roadmaps.json`, `settings.json`).
 
 O **PathWeaver** é um app desktop que cria roadmaps de estudo completos com o Claude, sob medida para o seu **nível atual**, o **nível que você quer alcançar**, a **curva de aprendizado** (leve, equilibrada ou intensa) e o **tempo disponível**. Você também pode montar roadmaps manualmente.
 
-**Como usar:** `npm install` e depois `npm start`. Em **Config**, cole sua chave da API do Claude (ou use `ANTHROPIC_API_KEY` / `ant auth login`). Depois clique em **✦ Novo roadmap com Claude**, responda aos 4 passos e acompanhe o roadmap sendo gerado ao vivo. Clique em qualquer tópico para marcar tarefas, adicionar recursos e notas ou gerar um **guia de estudo** com o Claude. Use **Refinar com Claude** para ajustar o roadmap em linguagem natural.
+**Como usar:** `npm install` e depois `npm start`. Em **Config**, clique em **Entrar com Claude** para fazer login pelo navegador, sem chave (ou use uma chave de API, se preferir). Depois clique em **✦ Novo roadmap com Claude**, responda aos 4 passos e acompanhe o roadmap sendo gerado ao vivo. Clique em qualquer tópico para marcar tarefas, adicionar recursos e notas ou gerar um **guia de estudo** com o Claude. Use **Refinar com Claude** para ajustar o roadmap em linguagem natural.
 
 ## License
 

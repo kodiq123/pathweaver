@@ -101,7 +101,7 @@ function renderSidebar() {
   const q = state.search.trim().toLowerCase();
   const list = state.roadmaps.filter((r) => !q || r.title.toLowerCase().includes(q) || (r.subject || '').toLowerCase().includes(q));
   const s = state.settings;
-  const keyOk = s.hasKey || s.hasEnvKey;
+  const keyOk = !!s.connected;
   $('#sidebar').innerHTML = `
     <div class="sb-top">
       <button class="btn primary" data-action="new-ai"><span class="spark">✦</span> Novo roadmap com Claude</button>
@@ -121,7 +121,7 @@ function renderSidebar() {
     <div class="sb-bottom">
       <button class="btn ghost sm" data-action="home" title="Início">⌂ Início</button>
       <button class="btn ghost sm" data-action="import" title="Importar JSON">⇪ Importar</button>
-      <button class="btn ghost sm" data-action="settings" title="Configurações"><span class="key-dot ${keyOk ? 'ok' : ''}"></span> Config</button>
+      <button class="btn ghost sm" data-action="settings" title="${keyOk ? 'Conectado ao Claude' : 'Não conectado ao Claude'}"><span class="key-dot ${keyOk ? 'ok' : ''}"></span> Config</button>
     </div>`;
   const input = $('#sb-q');
   input.oninput = (e) => { state.search = e.target.value; renderSidebar(); const i = $('#sb-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); };
@@ -703,34 +703,100 @@ function refineModal() {
 async function settingsModal() {
   const s = await window.pw.settings.get();
   state.settings = s;
+  let mode = s.authMode;
+  const L = s.login || {};
+
+  const loginCard = () => `
+    <button class="auth-opt ${mode === 'login' ? 'on' : ''}" data-mode="login">
+      <span class="auth-ico">✦</span>
+      <span class="auth-txt"><b>Entrar com Claude</b><small>Login pelo navegador, sem chave. Recomendado.</small></span>
+      <span class="auth-state ${L.loggedIn ? 'ok' : ''}">${L.loggedIn ? '● conectado' : '○ desconectado'}</span>
+    </button>`;
+  const keyCard = () => `
+    <button class="auth-opt ${mode === 'key' ? 'on' : ''}" data-mode="key">
+      <span class="auth-ico">⚿</span>
+      <span class="auth-txt"><b>Usar chave de API</b><small>Cole uma chave sk-ant-… do Claude Console.</small></span>
+      <span class="auth-state ${s.hasKey || s.hasEnvKey ? 'ok' : ''}">${s.hasKey ? '● salva' : s.hasEnvKey ? '● ambiente' : '○ nenhuma'}</span>
+    </button>`;
+  const loginPanel = () => L.loggedIn
+    ? `<div class="note"><b style="color:var(--green)">Conectado</b>${L.email ? ` como <b>${esc(L.email)}</b>` : ''}. O app usa este login para falar com o Claude.
+        <div style="margin-top:10px;display:flex;gap:8px"><button class="btn sm" id="a-relogin">Entrar com outra conta</button><button class="btn sm danger" id="a-logout">Sair</button></div></div>`
+    : `<div class="note" id="a-flow">Clique para abrir o login do Claude no navegador. Se o CLI oficial da Anthropic (<code>ant</code>) não estiver instalado, o app instala automaticamente${L.antInstalled ? ' <span style="color:var(--green)">(já instalado)</span>' : ''}.
+        <div style="margin-top:10px"><button class="btn primary" id="a-login"><span class="spark">✦</span> Entrar com Claude</button></div></div>`;
+  const keyPanel = () => `
+    <div class="field"><label>Chave da API ${s.hasKey ? `<span class="mono" style="color:var(--green);text-transform:none;letter-spacing:0">· salva (${esc(s.keyHint)})</span>` : ''}</label>
+      <input class="input mono" id="s-key" type="password" placeholder="${s.hasKey ? 'Deixe em branco para manter a atual' : 'sk-ant-…'}" autocomplete="off" />
+    </div>
+    <div class="note">A chave fica criptografada neste PC (Windows DPAPI).${s.hasEnvKey ? ' <b style="color:var(--green)">ANTHROPIC_API_KEY detectada no ambiente.</b>' : ''}
+      Crie uma em <span class="link grad-text" style="cursor:pointer" data-url="https://platform.claude.com/settings/keys">platform.claude.com</span>.
+      ${s.hasKey ? '<button class="btn ghost sm" id="s-clear" style="margin-left:6px">Remover chave</button>' : ''}</div>`;
+
   modal(`<div class="modal-head"><h3>⚙ Configurações</h3></div>
     <div class="modal-body">
-      <div class="field"><label>Chave da API Anthropic ${s.hasKey ? `<span class="mono" style="color:var(--green);text-transform:none;letter-spacing:0">· salva (${esc(s.keyHint)})</span>` : ''}</label>
-        <input class="input mono" id="s-key" type="password" placeholder="${s.hasKey ? 'Deixe em branco para manter a atual' : 'sk-ant-…'}" autocomplete="off" />
-      </div>
-      <div class="note">A chave fica criptografada neste PC (Windows DPAPI) e só é usada para falar com a API do Claude.
-        Sem chave salva, o app usa <code>ANTHROPIC_API_KEY</code> ou o login de <code>ant auth login</code>${s.hasEnvKey ? ' — <b style="color:var(--green)">ANTHROPIC_API_KEY detectada</b>' : ''}.
-        Crie uma chave em <span class="link grad-text" style="cursor:pointer" data-url="https://console.anthropic.com/settings/keys">console.anthropic.com</span>.</div>
+      <div class="field"><label>Conexão com o Claude</label><div class="auth-opts" id="auth-opts"></div></div>
+      <div id="auth-panel" style="display:grid;gap:12px"></div>
       <div class="field"><label>Modelo</label><select class="select" id="s-model">${MODELS.map((m) => `<option value="${m.id}" ${s.model === m.id ? 'selected' : ''}>${m.name}</option>`).join('')}</select></div>
       <div class="row2">
         <div class="field"><label>Profundidade (effort)</label><select class="select" id="s-effort">${['low', 'medium', 'high', 'xhigh'].map((e) => `<option value="${e}" ${s.effort === e ? 'selected' : ''}>${{ low: 'Baixa — mais rápido', medium: 'Média', high: 'Alta — recomendado', xhigh: 'Máxima — mais lento' }[e]}</option>`).join('')}</select></div>
         <div class="field"><label>Idioma do conteúdo</label><select class="select" id="s-lang"><option value="pt-BR" ${s.language === 'pt-BR' ? 'selected' : ''}>Português (BR)</option><option value="en" ${s.language === 'en' ? 'selected' : ''}>English</option></select></div>
       </div>
-      ${s.hasKey ? `<button class="btn ghost sm" id="s-clear" style="justify-self:start">Remover chave salva</button>` : ''}
     </div>
     <div class="modal-foot"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="s-save">Salvar</button></div>`, {
     onMount: (root) => {
+      const draw = () => {
+        $('#auth-opts', root).innerHTML = loginCard() + keyCard();
+        $('#auth-panel', root).innerHTML = mode === 'login' ? loginPanel() : keyPanel();
+        root.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { mode = b.dataset.mode; draw(); }; });
+        const u = root.querySelector('[data-url]'); if (u) u.onclick = (e) => window.pw.openExternal(e.target.dataset.url);
+        const clear = $('#s-clear', root);
+        if (clear) clear.onclick = async () => { await window.pw.settings.set({ apiKey: '' }); refresh(); toast('Chave removida.'); };
+        const lo = $('#a-logout', root);
+        if (lo) lo.onclick = async () => { lo.disabled = true; await window.pw.auth.logout(); refresh(); toast('Você saiu do Claude.'); };
+        const go = $('#a-login', root) || $('#a-relogin', root);
+        if (go) go.onclick = () => startLogin();
+      };
+      const refresh = async () => {
+        const n = await window.pw.settings.get();
+        Object.assign(s, n); Object.assign(L, n.login || {});
+        state.settings = n; renderSidebar(); draw();
+      };
+      const startLogin = () => {
+        const panel = $('#auth-panel', root);
+        root.dataset.locked = '1';
+        panel.innerHTML = `<div class="card term"><div class="term-body" id="a-log" style="height:auto;max-height:160px;padding:12px 14px"><div class="l c-v">› iniciando login…</div><span class="cursor" id="a-cur"></span></div></div>
+          <div id="a-extra"></div><div style="display:flex;gap:8px"><button class="btn ghost sm" id="a-cancel">Cancelar login</button></div>`;
+        const log = (t, cls = '') => { const b = $('#a-log', root); if (!b) return; const el = document.createElement('div'); el.className = `l ${cls}`; el.textContent = t; b.insertBefore(el, $('#a-cur', root)); };
+        $('#a-cancel', root).onclick = () => window.pw.auth.cancel();
+        const off = window.pw.auth.onProgress((p) => {
+          log(`› ${p.message}`, p.stage === 'browser' ? 'c-c' : '');
+          const extra = $('#a-extra', root);
+          if (p.stage === 'browser' && p.url && extra) {
+            extra.innerHTML = `<button class="btn sm" id="a-open">Abrir a página de login de novo ↗</button>`;
+            $('#a-open', root).onclick = () => window.pw.openExternal(p.url);
+          }
+          if (p.stage === 'code' && extra) {
+            extra.innerHTML = `<form class="add-row" id="a-code-f"><input class="input mono" id="a-code" placeholder="Código do navegador" autocomplete="off" /><button class="btn sm primary" type="submit">Enviar</button></form>`;
+            $('#a-code-f', root).onsubmit = (e) => { e.preventDefault(); window.pw.auth.sendCode($('#a-code', root).value); log('› código enviado, aguardando…'); };
+            $('#a-code', root).focus();
+          }
+        });
+        window.pw.auth.login().then(async (res) => {
+          off(); delete root.dataset.locked;
+          if (res.ok) { mode = 'login'; toast(`Conectado ao Claude${res.status && res.status.email ? ` como ${res.status.email}` : ''} ✦`); }
+          else toast(res.error || 'Login não concluído.', 'err');
+          await refresh();
+        });
+      };
+      draw();
       $('[data-close]', root).onclick = closeModal;
-      root.querySelector('[data-url]').onclick = (e) => window.pw.openExternal(e.target.dataset.url);
-      const clear = $('#s-clear', root);
-      if (clear) clear.onclick = async () => { await window.pw.settings.set({ apiKey: '' }); state.settings = await window.pw.settings.get(); closeModal(); renderSidebar(); toast('Chave removida.'); };
       $('#s-save', root).onclick = async () => {
-        const patch = { model: $('#s-model', root).value, effort: $('#s-effort', root).value, language: $('#s-lang', root).value };
-        const key = $('#s-key', root).value.trim();
-        if (key) patch.apiKey = key;
+        const patch = { authMode: mode, model: $('#s-model', root).value, effort: $('#s-effort', root).value, language: $('#s-lang', root).value };
+        const k = $('#s-key', root);
+        if (k && k.value.trim()) patch.apiKey = k.value.trim();
         await window.pw.settings.set(patch);
         state.settings = await window.pw.settings.get();
-        closeModal(); renderSidebar(); toast('Configurações salvas.');
+        closeModal(); renderSidebar();
+        toast(state.settings.connected ? 'Configurações salvas.' : 'Salvo, mas o Claude ainda não está conectado.', state.settings.connected ? 'ok' : 'err');
       };
     },
   });
@@ -966,7 +1032,7 @@ document.addEventListener('keydown', (e) => {
 (async function boot() {
   [state.roadmaps, state.settings] = await Promise.all([window.pw.roadmaps.list(), window.pw.settings.get()]);
   render();
-  if (!state.settings.hasKey && !state.settings.hasEnvKey && !state.roadmaps.length) {
-    setTimeout(() => toast('Dica: adicione sua chave da API do Claude em Config para gerar roadmaps.'), 800);
+  if (!state.settings.connected) {
+    setTimeout(() => toast('Conecte o Claude: Config → Entrar com Claude.'), 800);
   }
 })();
