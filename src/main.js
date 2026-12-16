@@ -67,6 +67,9 @@ const uid = () => crypto.randomUUID().slice(0, 8);
 
 // ---------- Claude helpers ----------
 function friendlyError(err) {
+  if (/credit balance/i.test(String(err && err.message))) {
+    return 'Sua organização no Claude Console está sem créditos. Adicione créditos em platform.claude.com → Billing e tente de novo.';
+  }
   const login = authMode() === 'login';
   if (err instanceof Anthropic.AuthenticationError) {
     return login ? 'Seu login do Claude expirou ou é inválido. Entre de novo em Configurações.' : 'Chave de API inválida. Verifique em Configurações.';
