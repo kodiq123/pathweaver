@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none';" />
+  <title>PathWeaver</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="bg-glow g1"></div>
+  <div class="bg-glow g2"></div>
+
+  <header id="titlebar">
+    <div class="tb-brand">
+      <span class="logo-mark"></span>
+      <span class="logo-text">Path<b>Weaver</b></span>
+      <span class="tb-tag">beta</span>
+    </div>
+    <button class="tb-search" data-action="palette">
+      <span>⌕</span><span>Buscar comandos e roadmaps…</span><kbd>Ctrl K</kbd>
+    </button>
+    <div class="tb-controls">
+      <button data-action="win-min" title="Minimizar">&#xE921;</button>
+      <button data-action="win-max" title="Maximizar">&#xE922;</button>
+      <button data-action="win-close" class="close" title="Fechar">&#xE8BB;</button>
+    </div>
+  </header>
+
+  <div id="shell">
+    <aside id="sidebar"></aside>
+    <main id="main"></main>
+  </div>
+
+  <aside id="drawer" class="drawer"></aside>
+  <div id="modal-root"></div>
+  <div id="palette-root"></div>
+  <div id="toasts"></div>
+
+  <script src="markdown.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

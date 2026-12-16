@@ -1,0 +1,349 @@
+// PathWeaver — main process
+// Owns persistence (JSON files in userData), secure API-key storage and every call to Claude.
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const Anthropic = require('@anthropic-ai/sdk').default;
+const prompts = require('./prompts');
+
+const DATA_DIR = () => app.getPath('userData');
+const ROADMAPS_FILE = () => path.join(DATA_DIR(), 'roadmaps.json');
+const SETTINGS_FILE = () => path.join(DATA_DIR(), 'settings.json');
+
+const DEFAULT_SETTINGS = { model: 'claude-opus-5-5', effort: 'high', language: 'pt-BR', apiKeyEnc: null };
+// Models that accept the server-side refusal fallback in its "default" form.
+const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2']);
+
+// ---------- persistence ----------
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+function writeJson(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tmp, file);
+}
+const loadRoadmaps = () => readJson(ROADMAPS_FILE(), []);
+const saveRoadmaps = (list) => writeJson(ROADMAPS_FILE(), list);
+const loadSettings = () => ({ ...DEFAULT_SETTINGS, ...readJson(SETTINGS_FILE(), {}) });
+const saveSettings = (s) => writeJson(SETTINGS_FILE(), s);
+
+function getApiKey() {
+  const s = loadSettings();
+  if (!s.apiKeyEnc) return null;
+  try {
+    const buf = Buffer.from(s.apiKeyEnc, 'base64');
+    return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(buf) : buf.toString('utf8');
+  } catch { return null; }
+}
+
+function makeClient() {
+  const key = getApiKey();
+  // Without a saved key the SDK falls back to ANTHROPIC_API_KEY or an `ant auth login` profile.
+  return key ? new Anthropic({ apiKey: key }) : new Anthropic();
+}
+
+const uid = () => crypto.randomUUID().slice(0, 8);
+
+// ---------- Claude helpers ----------
+function friendlyError(err) {
+  if (err instanceof Anthropic.AuthenticationError) return 'Chave de API inválida. Verifique em Configurações.';
+  if (err instanceof Anthropic.PermissionDeniedError) return 'Sua chave não tem permissão para este modelo.';
+  if (err instanceof Anthropic.RateLimitError) return 'Limite de uso atingido. Aguarde um pouco e tente de novo.';
+  if (err instanceof Anthropic.APIConnectionError) return 'Sem conexão com a API do Claude. Verifique sua internet.';
+  if (err instanceof Anthropic.APIError) return `Erro da API (${err.status ?? '?'}): ${err.message}`;
+  const msg = String(err && err.message || err);
+  if (/api key|apiKey|authentication|credentials/i.test(msg)) {
+    return 'Nenhuma credencial encontrada. Adicione sua chave da API em Configurações.';
+  }
+  return msg;
+}
+
+const activeStreams = new Map();
+
+/**
+ * Streams one request to Claude, forwarding text deltas to the renderer.
+ * Returns the full text. `json` asks for a structured-output response.
+ */
+async function streamClaude(event, requestId, { system, user, schema }) {
+  const settings = loadSettings();
+  const client = makeClient();
+  const params = {
+    model: settings.model,
+    max_tokens: 64000,
+    system,
+    messages: [{ role: 'user', content: user }],
+    output_config: { effort: settings.effort },
+  };
+  if (schema) params.output_config.format = { type: 'json_schema', schema };
+  if (FALLBACK_MODELS.has(settings.model)) {
+    // On a policy refusal the API re-runs the request on a fallback model inside the same call.
+    params.betas = ['server-side-fallback-2026-07-01'];
+    params.fallbacks = 'default';
+  }
+
+  const send = (type, payload) => {
+    if (!event.sender.isDestroyed()) event.sender.send('ai:event', { requestId, type, payload });
+  };
+
+  for (let attempt = 0; ; attempt++) {
+    let sentText = false;
+    const stream = client.beta.messages.stream(params);
+    activeStreams.set(requestId, stream);
+    try {
+      for await (const ev of stream) {
+        if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') { sentText = true; send('text', ev.delta.text); }
+        else if (ev.type === 'content_block_start' && ev.content_block.type === 'thinking') send('thinking', null);
+      }
+      return await finish(stream, send);
+    } catch (err) {
+      // If this account/platform rejects an optional feature, drop it and retry once per feature.
+      if (!sentText && attempt < 2 && err instanceof Anthropic.BadRequestError) {
+        const msg = String(err.message);
+        if (params.fallbacks && /fallback|beta/i.test(msg)) { delete params.fallbacks; delete params.betas; continue; }
+        if (params.output_config.format && /format|schema|structured/i.test(msg)) {
+          delete params.output_config.format;
+          params.system = `${system}\n\nRespond with only one JSON object (no prose, no code fences) that matches this JSON schema:\n${JSON.stringify(schema)}`;
+          continue;
+        }
+      }
+      throw err;
+    } finally {
+      activeStreams.delete(requestId);
+    }
+  }
+}
+
+/** Reads the completed message, turning refusals and truncation into readable errors. */
+async function finish(stream, send) {
+  const final = await stream.finalMessage();
+  if (final.stop_reason === 'refusal') throw new Error('O Claude recusou este pedido. Tente reformular o tema.');
+  if (final.stop_reason === 'max_tokens') throw new Error('A resposta ficou longa demais e foi cortada. Tente um escopo menor.');
+  const text = final.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  send('usage', final.usage);
+  return text;
+}
+
+function parseJson(text) {
+  try { return JSON.parse(text); } catch {
+    const a = text.indexOf('{'), b = text.lastIndexOf('}');
+    if (a >= 0 && b > a) return JSON.parse(text.slice(a, b + 1));
+    throw new Error('Não consegui interpretar a resposta do Claude.');
+  }
+}
+
+/** Turns Claude's JSON into a full roadmap object with ids and progress fields. */
+function hydrate(raw, base = {}) {
+  const now = new Date().toISOString();
+  return {
+    id: base.id || uid(),
+    createdAt: base.createdAt || now,
+    updatedAt: now,
+    source: base.source || 'ai',
+    profile: base.profile || null,
+    title: raw.title || base.title || 'Roadmap',
+    subject: raw.subject || base.subject || '',
+    summary: raw.summary || '',
+    prerequisites: raw.prerequisites || [],
+    outcomes: raw.outcomes || [],
+    phases: (raw.phases || []).map((p) => ({
+      id: uid(),
+      title: p.title,
+      description: p.description || '',
+      durationWeeks: Number(p.durationWeeks) || 1,
+      nodes: (p.nodes || []).map((n) => ({
+        id: uid(),
+        title: n.title,
+        description: n.description || '',
+        type: n.type || 'concept',
+        estimatedHours: Number(n.estimatedHours) || 1,
+        status: 'todo',
+        resources: (n.resources || []).map((r) => ({ title: r.title, url: r.url || '', kind: r.kind || 'doc' })),
+        tasks: (n.tasks || []).map((t) => ({ id: uid(), text: t, done: false })),
+        notes: '',
+        guide: '',
+      })),
+    })),
+  };
+}
+
+/** Keeps progress (status, done tasks, notes, guides) when Claude rewrites a roadmap. */
+function mergeProgress(oldR, newR) {
+  const byTitle = new Map();
+  oldR.phases.forEach((p) => p.nodes.forEach((n) => byTitle.set(n.title.trim().toLowerCase(), n)));
+  newR.phases.forEach((p) => p.nodes.forEach((n) => {
+    const old = byTitle.get(n.title.trim().toLowerCase());
+    if (!old) return;
+    n.status = old.status;
+    n.notes = old.notes;
+    n.guide = old.guide;
+    const doneTasks = new Set(old.tasks.filter((t) => t.done).map((t) => t.text.trim().toLowerCase()));
+    n.tasks.forEach((t) => { if (doneTasks.has(t.text.trim().toLowerCase())) t.done = true; });
+  }));
+  return newR;
+}
+
+// ---------- IPC ----------
+function registerIpc() {
+  ipcMain.handle('roadmaps:list', () => loadRoadmaps());
+  ipcMain.handle('roadmaps:save', (_e, roadmap) => {
+    const list = loadRoadmaps();
+    roadmap.updatedAt = new Date().toISOString();
+    const i = list.findIndex((r) => r.id === roadmap.id);
+    if (i >= 0) list[i] = roadmap; else list.unshift(roadmap);
+    saveRoadmaps(list);
+    return roadmap;
+  });
+  ipcMain.handle('roadmaps:delete', (_e, id) => {
+    saveRoadmaps(loadRoadmaps().filter((r) => r.id !== id));
+    return true;
+  });
+
+  ipcMain.handle('settings:get', () => {
+    const { apiKeyEnc, ...rest } = loadSettings();
+    const key = getApiKey();
+    return {
+      ...rest,
+      hasKey: !!key,
+      keyHint: key ? `${key.slice(0, 7)}…${key.slice(-4)}` : '',
+      hasEnvKey: !!process.env.ANTHROPIC_API_KEY,
+    };
+  });
+  ipcMain.handle('settings:set', (_e, patch) => {
+    const s = loadSettings();
+    if ('apiKey' in patch) {
+      const k = (patch.apiKey || '').trim();
+      s.apiKeyEnc = k
+        ? (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(k) : Buffer.from(k)).toString('base64')
+        : null;
+      delete patch.apiKey;
+    }
+    saveSettings({ ...s, ...patch });
+    return true;
+  });
+
+  ipcMain.handle('ai:cancel', (_e, requestId) => {
+    const s = activeStreams.get(requestId);
+    if (s) s.abort();
+    return true;
+  });
+
+  ipcMain.handle('ai:generate', async (event, { requestId, profile }) => {
+    try {
+      const lang = loadSettings().language;
+      const text = await streamClaude(event, requestId, {
+        system: prompts.generatorSystem(lang),
+        user: prompts.generatorUser(profile),
+        schema: prompts.ROADMAP_SCHEMA,
+      });
+      const roadmap = hydrate(parseJson(text), { source: 'ai', profile });
+      const list = loadRoadmaps(); list.unshift(roadmap); saveRoadmaps(list);
+      return { ok: true, roadmap };
+    } catch (err) {
+      return { ok: false, error: err instanceof Anthropic.APIUserAbortError ? 'Geração cancelada.' : friendlyError(err) };
+    }
+  });
+
+  ipcMain.handle('ai:refine', async (event, { requestId, roadmap, instruction }) => {
+    try {
+      const lang = loadSettings().language;
+      const text = await streamClaude(event, requestId, {
+        system: prompts.refineSystem(lang),
+        user: prompts.refineUser(roadmap, instruction),
+        schema: prompts.ROADMAP_SCHEMA,
+      });
+      const next = mergeProgress(roadmap, hydrate(parseJson(text), roadmap));
+      const list = loadRoadmaps();
+      const i = list.findIndex((r) => r.id === next.id);
+      if (i >= 0) list[i] = next; else list.unshift(next);
+      saveRoadmaps(list);
+      return { ok: true, roadmap: next };
+    } catch (err) {
+      return { ok: false, error: err instanceof Anthropic.APIUserAbortError ? 'Cancelado.' : friendlyError(err) };
+    }
+  });
+
+  ipcMain.handle('ai:explain', async (event, { requestId, roadmap, nodeId }) => {
+    try {
+      const lang = loadSettings().language;
+      let node, phase;
+      roadmap.phases.forEach((p) => p.nodes.forEach((n) => { if (n.id === nodeId) { node = n; phase = p; } }));
+      if (!node) throw new Error('Tópico não encontrado.');
+      const text = await streamClaude(event, requestId, {
+        system: prompts.tutorSystem(lang),
+        user: prompts.tutorUser(roadmap, phase, node),
+      });
+      return { ok: true, text };
+    } catch (err) {
+      return { ok: false, error: err instanceof Anthropic.APIUserAbortError ? 'Cancelado.' : friendlyError(err) };
+    }
+  });
+
+  ipcMain.handle('file:export', async (e, { name, content, ext }) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: `${name}.${ext}`,
+      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+    });
+    if (canceled || !filePath) return false;
+    fs.writeFileSync(filePath, content, 'utf8');
+    return true;
+  });
+  ipcMain.handle('file:import', async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      filters: [{ name: 'Roadmap JSON', extensions: ['json'] }], properties: ['openFile'],
+    });
+    if (canceled || !filePaths[0]) return null;
+    const r = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
+    if (!r || !Array.isArray(r.phases)) throw new Error('Arquivo não é um roadmap do PathWeaver.');
+    r.id = uid();
+    const list = loadRoadmaps(); list.unshift(r); saveRoadmaps(list);
+    return r;
+  });
+  ipcMain.handle('open:external', (_e, url) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+  });
+
+  ipcMain.on('win:minimize', (e) => BrowserWindow.fromWebContents(e.sender)?.minimize());
+  ipcMain.on('win:maximize', (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (w) w.isMaximized() ? w.unmaximize() : w.maximize();
+  });
+  ipcMain.on('win:close', (e) => BrowserWindow.fromWebContents(e.sender)?.close());
+}
+
+// ---------- window ----------
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1040,
+    minHeight: 680,
+    frame: false,
+    backgroundColor: '#07070c',
+    icon: path.join(__dirname, '..', 'assets', 'icon.png'),
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.once('ready-to-show', () => win.show());
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+app.whenReady().then(() => {
+  registerIpc();
+  createWindow();
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

@@ -1,0 +1,58 @@
+{
+  "name": "pathweaver",
+  "productName": "PathWeaver",
+  "version": "1.0.0",
+  "description": "AI-powered desktop app that weaves personalized learning roadmaps with Claude — calibrated to your current level, target level and learning curve.",
+  "main": "src/main.js",
+  "author": "dionatanf286-hue",
+  "license": "MIT",
+  "keywords": [
+    "roadmap",
+    "learning",
+    "claude",
+    "anthropic",
+    "electron",
+    "study-plan",
+    "ai"
+  ],
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win",
+    "dist:dir": "electron-builder --win --dir"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "io.github.pathweaver",
+    "productName": "PathWeaver",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
+  }
+}
