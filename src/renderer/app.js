@@ -705,11 +705,22 @@ async function settingsModal() {
   state.settings = s;
   let mode = s.authMode;
   const L = s.login || {};
+  const CC = s.claudeCode || {};
+
+  const ccCard = () => `
+    <button class="auth-opt ${mode === 'claudecode' ? 'on' : ''}" data-mode="claudecode">
+      <span class="auth-ico">❯</span>
+      <span class="auth-txt"><b>Usar meu Claude Code</b><small>Usa sua assinatura do Claude, sem API e sem créditos extras.</small></span>
+      <span class="auth-state ${CC.installed ? 'ok' : ''}">${CC.installed ? `● v${esc(CC.version)}` : '○ não encontrado'}</span>
+    </button>`;
+  const ccPanel = () => CC.installed
+    ? `<div class="note"><b style="color:var(--green)">Claude Code encontrado</b> (v${esc(CC.version)}). O PathWeaver usa o Claude Code deste PC, com o login e os limites do seu plano. Não precisa de chave nem de créditos de API.</div>`
+    : `<div class="note">Não encontrei o Claude Code neste PC. Instale-o (<span class="link grad-text" style="cursor:pointer" data-url="https://claude.com/claude-code">claude.com/claude-code</span>) ou a extensão do VS Code e faça login nele, depois reabra esta tela.</div>`;
 
   const loginCard = () => `
     <button class="auth-opt ${mode === 'login' ? 'on' : ''}" data-mode="login">
       <span class="auth-ico">✦</span>
-      <span class="auth-txt"><b>Entrar com Claude</b><small>Login pelo navegador, sem chave. Recomendado.</small></span>
+      <span class="auth-txt"><b>Entrar com Claude Console</b><small>Login de API pelo navegador, sem chave. Requer créditos de API.</small></span>
       <span class="auth-state ${L.loggedIn ? 'ok' : ''}">${L.loggedIn ? '● conectado' : '○ desconectado'}</span>
     </button>`;
   const keyCard = () => `
@@ -722,7 +733,7 @@ async function settingsModal() {
     ? `<div class="note"><b style="color:var(--green)">Conectado</b>${L.email ? ` como <b>${esc(L.email)}</b>` : ''}. O app usa este login para falar com o Claude.
         <div style="margin-top:10px;display:flex;gap:8px"><button class="btn sm" id="a-relogin">Entrar com outra conta</button><button class="btn sm danger" id="a-logout">Sair</button></div></div>`
     : `<div class="note" id="a-flow">Clique para abrir o login do Claude no navegador. Se o CLI oficial da Anthropic (<code>ant</code>) não estiver instalado, o app instala automaticamente${L.antInstalled ? ' <span style="color:var(--green)">(já instalado)</span>' : ''}.
-        <div style="margin-top:10px"><button class="btn primary" id="a-login"><span class="spark">✦</span> Entrar com Claude</button></div></div>`;
+        <div style="margin-top:10px"><button class="btn primary" id="a-login"><span class="spark">✦</span> Entrar com Claude Console</button></div></div>`;
   const keyPanel = () => `
     <div class="field"><label>Chave da API ${s.hasKey ? `<span class="mono" style="color:var(--green);text-transform:none;letter-spacing:0">· salva (${esc(s.keyHint)})</span>` : ''}</label>
       <input class="input mono" id="s-key" type="password" placeholder="${s.hasKey ? 'Deixe em branco para manter a atual' : 'sk-ant-…'}" autocomplete="off" />
@@ -744,8 +755,8 @@ async function settingsModal() {
     <div class="modal-foot"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="s-save">Salvar</button></div>`, {
     onMount: (root) => {
       const draw = () => {
-        $('#auth-opts', root).innerHTML = loginCard() + keyCard();
-        $('#auth-panel', root).innerHTML = mode === 'login' ? loginPanel() : keyPanel();
+        $('#auth-opts', root).innerHTML = ccCard() + loginCard() + keyCard();
+        $('#auth-panel', root).innerHTML = mode === 'claudecode' ? ccPanel() : mode === 'login' ? loginPanel() : keyPanel();
         root.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { mode = b.dataset.mode; draw(); }; });
         const u = root.querySelector('[data-url]'); if (u) u.onclick = (e) => window.pw.openExternal(e.target.dataset.url);
         const clear = $('#s-clear', root);
@@ -1033,6 +1044,6 @@ document.addEventListener('keydown', (e) => {
   [state.roadmaps, state.settings] = await Promise.all([window.pw.roadmaps.list(), window.pw.settings.get()]);
   render();
   if (!state.settings.connected) {
-    setTimeout(() => toast('Conecte o Claude: Config → Entrar com Claude.'), 800);
+    setTimeout(() => toast('Conecte o Claude em Config.'), 800);
   }
 })();

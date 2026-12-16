@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const Anthropic = require('@anthropic-ai/sdk').default;
 const prompts = require('./prompts');
 const auth = require('./auth');
+const claudeCode = require('./claudecode');
 
 // Captured at startup: in sign-in mode these are removed so the SDK uses the `ant auth login` profile.
 const ENV_KEY = process.env.ANTHROPIC_API_KEY || '';
@@ -15,7 +16,8 @@ const DATA_DIR = () => app.getPath('userData');
 const ROADMAPS_FILE = () => path.join(DATA_DIR(), 'roadmaps.json');
 const SETTINGS_FILE = () => path.join(DATA_DIR(), 'settings.json');
 
-// authMode: 'login' (Claude sign-in via `ant auth login`) or 'key' (API key). Unset = decide from what exists.
+// authMode: 'claudecode' (the user's own Claude Code, no API needed), 'login' (Claude Console
+// sign-in via `ant auth login`) or 'key' (API key). Unset = decide from what exists.
 const DEFAULT_SETTINGS = { model: 'claude-opus-5-5', effort: 'high', language: 'pt-BR', apiKeyEnc: null, authMode: null };
 // Models that accept the server-side refusal fallback in its "default" form.
 const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2']);
@@ -47,7 +49,7 @@ function getApiKey() {
 function authMode() {
   const s = loadSettings();
   if (s.authMode) return s.authMode;
-  return s.apiKeyEnc ? 'key' : 'login';
+  return s.apiKeyEnc ? 'key' : 'claudecode';
 }
 
 function makeClient() {
@@ -71,6 +73,9 @@ function friendlyError(err) {
     return 'Sua organização no Claude Console está sem créditos. Adicione créditos em platform.claude.com → Billing e tente de novo.';
   }
   const login = authMode() === 'login';
+  if (err && err.message === 'CLAUDE_CODE_MISSING') {
+    return 'Não encontrei o Claude Code neste PC. Instale o Claude Code (claude.com/claude-code) e faça login nele, ou escolha outra conexão em Configurações.';
+  }
   if (err instanceof Anthropic.AuthenticationError) {
     return login ? 'Seu login do Claude expirou ou é inválido. Entre de novo em Configurações.' : 'Chave de API inválida. Verifique em Configurações.';
   }
@@ -89,12 +94,31 @@ function friendlyError(err) {
 
 const activeStreams = new Map();
 
+/** Same contract as streamClaude, but through the user's installed Claude Code (no API key). */
+async function streamViaClaudeCode(event, requestId, { system, user, schema }, settings) {
+  const send = (type, payload) => {
+    if (!event.sender.isDestroyed()) event.sender.send('ai:event', { requestId, type, payload });
+  };
+  let thinkingSent = false;
+  const job = claudeCode.run(
+    { system, user, schema, model: settings.model, effort: settings.effort },
+    { onText: (t) => send('text', t), onThinking: () => { if (!thinkingSent) { thinkingSent = true; send('thinking', null); } } },
+  );
+  activeStreams.set(requestId, job);
+  try {
+    return await job.promise;
+  } finally {
+    activeStreams.delete(requestId);
+  }
+}
+
 /**
  * Streams one request to Claude, forwarding text deltas to the renderer.
  * Returns the full text. `json` asks for a structured-output response.
  */
 async function streamClaude(event, requestId, { system, user, schema }) {
   const settings = loadSettings();
+  if (authMode() === 'claudecode') return streamViaClaudeCode(event, requestId, { system, user, schema }, settings);
   const client = makeClient();
   const params = {
     model: settings.model,
@@ -230,16 +254,20 @@ function registerIpc() {
   ipcMain.handle('settings:get', async () => {
     const { apiKeyEnc, ...rest } = loadSettings();
     const key = getApiKey();
-    const login = await auth.status().catch(() => ({ antInstalled: false, loggedIn: false, email: '' }));
+    const [login, cc] = await Promise.all([
+      auth.status().catch(() => ({ antInstalled: false, loggedIn: false, email: '' })),
+      claudeCode.status().catch(() => ({ installed: false, version: '' })),
+    ]);
     const mode = authMode();
     return {
       ...rest,
       authMode: mode,
       login,
+      claudeCode: cc,
       hasKey: !!key,
       keyHint: key ? `${key.slice(0, 7)}…${key.slice(-4)}` : '',
       hasEnvKey: !!ENV_KEY,
-      connected: mode === 'login' ? login.loggedIn : !!(key || ENV_KEY),
+      connected: mode === 'claudecode' ? cc.installed : mode === 'login' ? login.loggedIn : !!(key || ENV_KEY),
     };
   });
 
@@ -287,7 +315,7 @@ function registerIpc() {
       const list = loadRoadmaps(); list.unshift(roadmap); saveRoadmaps(list);
       return { ok: true, roadmap };
     } catch (err) {
-      return { ok: false, error: err instanceof Anthropic.APIUserAbortError ? 'Geração cancelada.' : friendlyError(err) };
+      return { ok: false, error: (err instanceof Anthropic.APIUserAbortError || err.aborted) ? 'Geração cancelada.' : friendlyError(err) };
     }
   });
 
@@ -306,7 +334,7 @@ function registerIpc() {
       saveRoadmaps(list);
       return { ok: true, roadmap: next };
     } catch (err) {
-      return { ok: false, error: err instanceof Anthropic.APIUserAbortError ? 'Cancelado.' : friendlyError(err) };
+      return { ok: false, error: (err instanceof Anthropic.APIUserAbortError || err.aborted) ? 'Cancelado.' : friendlyError(err) };
     }
   });
 
@@ -322,7 +350,7 @@ function registerIpc() {
       });
       return { ok: true, text };
     } catch (err) {
-      return { ok: false, error: err instanceof Anthropic.APIUserAbortError ? 'Cancelado.' : friendlyError(err) };
+      return { ok: false, error: (err instanceof Anthropic.APIUserAbortError || err.aborted) ? 'Cancelado.' : friendlyError(err) };
     }
   });
 
