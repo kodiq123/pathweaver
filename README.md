@@ -44,7 +44,7 @@ A desktop app for Windows that builds complete, personalized learning roadmaps w
 Requirements: **Node.js 20+** and Windows 10/11 (macOS/Linux should work too, but they are untested).
 
 ```bash
-git clone https://github.com/dionatanf286-hue/pathweaver.git
+git clone https://github.com/kodiq123/pathweaver.git
 cd pathweaver
 npm install
 npm start

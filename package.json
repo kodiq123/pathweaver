@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "AI-powered desktop app that weaves personalized learning roadmaps with Claude — calibrated to your current level, target level and learning curve.",
   "main": "src/main.js",
-  "author": "dionatanf286-hue",
+  "author": "kodiq123",
   "license": "MIT",
   "keywords": [
     "roadmap",
@@ -54,5 +54,10 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true
     }
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kodiq123/pathweaver.git"
+  },
+  "homepage": "https://github.com/kodiq123/pathweaver#readme"
 }
