@@ -430,3 +430,13 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px;
 .auth-state { font: 11px var(--mono); color: var(--dim); }
 .auth-state.ok { color: var(--green); }
 .md p, .md li { overflow-wrap: anywhere; }
+
+/* drag a .pathweaver file onto the window */
+body.drop-on::after {
+  content: "Solte o arquivo .pathweaver para importar";
+  position: fixed; inset: 12px; z-index: 9999; pointer-events: none;
+  display: grid; place-items: center;
+  border: 2px dashed rgba(139, 92, 246, .8); border-radius: 18px;
+  background: rgba(7, 7, 12, .82); backdrop-filter: blur(6px);
+  color: #e9e7ff; font-size: 20px; font-weight: 600; letter-spacing: .2px;
+}

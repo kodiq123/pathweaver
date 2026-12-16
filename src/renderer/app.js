@@ -73,6 +73,13 @@ function persist(r = current(), immediate = false) {
   const run = () => window.pw.roadmaps.save(r).then((saved) => { r.updatedAt = saved.updatedAt; });
   if (immediate) run(); else saveTimer = setTimeout(run, 350);
 }
+/** Writes any edit still waiting in the debounce before a file is exported. */
+async function persistNow() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer); saveTimer = null;
+  const r = current();
+  if (r) { const saved = await window.pw.roadmaps.save(r); r.updatedAt = saved.updatedAt; }
+}
 
 function findNode(r, id) {
   for (const p of r.phases) for (const n of p.nodes) if (n.id === id) return { node: n, phase: p };
@@ -120,7 +127,8 @@ function renderSidebar() {
     </div>
     <div class="sb-bottom">
       <button class="btn ghost sm" data-action="home" title="Início">⌂ Início</button>
-      <button class="btn ghost sm" data-action="import" title="Importar JSON">⇪ Importar</button>
+      <button class="btn ghost sm" data-action="import" title="Importar arquivo .pathweaver (ou arraste-o para a janela)">⇪ Importar</button>
+      <button class="btn ghost sm" data-action="export-all" title="Salvar todos os roadmaps num arquivo para levar a outro PC">⇩ Backup</button>
       <button class="btn ghost sm" data-action="settings" title="${keyOk ? 'Conectado ao Claude' : 'Não conectado ao Claude'}"><span class="key-dot ${keyOk ? 'ok' : ''}"></span> Config</button>
     </div>`;
   const input = $('#sb-q');
@@ -159,7 +167,7 @@ function viewHome() {
     <div class="start-grid">
       <button class="card start-card featured" data-action="new-ai"><div class="ico">✦</div><h3>Gerar com Claude</h3><p>Um assistente de 4 passos calibra nível, curva de aprendizado e tempo — e o Claude monta tudo.</p></button>
       <button class="card start-card" data-action="new-manual"><div class="ico">✎</div><h3>Criar do zero</h3><p>Comece em branco e monte fases, tópicos, tarefas e recursos manualmente.</p></button>
-      <button class="card start-card" data-action="import"><div class="ico">⇪</div><h3>Importar roadmap</h3><p>Abra um arquivo .json exportado do PathWeaver e continue de onde parou.</p></button>
+      <button class="card start-card" data-action="import"><div class="ico">⇪</div><h3>Importar roadmap</h3><p>Abra um arquivo .pathweaver vindo de outro PC (ou arraste-o para cá) e continue de onde parou.</p></button>
     </div>
     ${recent.length ? `<div class="section-title"><h2>Continuar de onde parou</h2></div>
     <div class="recent-grid">${recent.map((r) => {
@@ -413,7 +421,7 @@ function viewRoadmap() {
       <button class="btn primary" data-action="refine"><span class="spark">✦</span> Refinar com Claude</button>
       <button class="btn" data-action="phase-add">＋ Fase</button>
       <button class="btn" data-action="export-md">⇩ Markdown</button>
-      <button class="btn" data-action="export-json">⇩ JSON</button>
+      <button class="btn" data-action="export-share" title="Salva um arquivo .pathweaver com o roadmap e o seu progresso — abra em outro PC">⇪ Compartilhar</button>
       <button class="btn danger" data-action="rm-del" title="Excluir roadmap">🗑</button>
     </div>
     ${state.mode === 'timeline'
@@ -820,12 +828,14 @@ function openPalette() {
     { i: '✦', t: 'Novo roadmap com Claude', k: 'Ctrl N', run: () => newWizard() },
     { i: '✎', t: 'Novo roadmap do zero', run: manualModal },
     { i: '⌂', t: 'Ir para o início', run: () => { state.view = 'home'; closeDrawer(); render(); } },
-    { i: '⇪', t: 'Importar roadmap (.json)', run: importRoadmap },
+    { i: '⇪', t: 'Importar roadmap (.pathweaver / .json)', run: importRoadmap },
+    { i: '⇩', t: 'Exportar todos os roadmaps (backup para outro PC)', run: exportAll },
     { i: '⚙', t: 'Configurações', k: 'Ctrl ,', run: settingsModal },
     ...(current() && state.view === 'roadmap' ? [
       { i: '✦', t: 'Refinar roadmap atual com Claude', run: refineModal },
       { i: '▦', t: 'Alternar Timeline / Board', run: () => { state.mode = state.mode === 'timeline' ? 'board' : 'timeline'; render(); } },
       { i: '⇩', t: 'Exportar roadmap atual em Markdown', run: () => exportRoadmap('md') },
+      { i: '⇪', t: 'Compartilhar roadmap atual (.pathweaver)', run: shareRoadmap },
     ] : []),
     ...state.roadmaps.map((r) => ({ i: '→', t: `Abrir: ${r.title}`, run: () => openRoadmap(r.id) })),
   ];
@@ -873,19 +883,41 @@ function toMarkdown(r) {
   lines.push('---', '_Gerado com PathWeaver_');
   return lines.join('\n');
 }
+const ipcMsg = (e) => String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 async function exportRoadmap(ext) {
   const r = current();
   const content = ext === 'md' ? toMarkdown(r) : JSON.stringify(r, null, 2);
   if (await window.pw.file.export({ name: slug(r.title), content, ext })) toast(`Exportado como .${ext}`);
 }
-async function importRoadmap() {
+async function shareRoadmap() {
+  const r = current();
+  if (!r) return;
+  await persistNow();
   try {
-    const r = await window.pw.file.import();
-    if (!r) return;
-    state.roadmaps.unshift(r);
-    openRoadmap(r.id);
-    toast('Roadmap importado.');
-  } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'err'); }
+    const res = await window.pw.roadmaps.exportFile({ ids: [r.id], name: slug(r.title) });
+    if (res) toast(`Salvo em ${res.file}. Abra esse arquivo no PathWeaver de outro PC.`, 'ok');
+  } catch (e) { toast(ipcMsg(e), 'err'); }
+}
+async function exportAll() {
+  if (!state.roadmaps.length) return toast('Você ainda não tem roadmaps.', 'err');
+  await persistNow();
+  try {
+    const d = new Date().toISOString().slice(0, 10);
+    const res = await window.pw.roadmaps.exportFile({ name: `pathweaver-backup-${d}` });
+    if (res) toast(`${res.count} roadmap${res.count > 1 ? 's' : ''} salvo${res.count > 1 ? 's' : ''} em ${res.file}.`, 'ok');
+  } catch (e) { toast(ipcMsg(e), 'err'); }
+}
+/** Adds freshly imported roadmaps to the list and opens the first one. */
+function receiveImported(list) {
+  if (!list || !list.length) return;
+  state.roadmaps.unshift(...list);
+  if (list.length === 1) openRoadmap(list[0].id);
+  else { state.view = 'home'; closeDrawer(); render(); }
+  toast(list.length === 1 ? `Importado: ${list[0].title}` : `${list.length} roadmaps importados.`, 'ok');
+}
+async function importRoadmap() {
+  try { receiveImported(await window.pw.roadmaps.importFile()); }
+  catch (e) { toast(ipcMsg(e), 'err'); }
 }
 
 // ---------- actions ----------
@@ -931,7 +963,8 @@ const actions = {
   'drawer-close': closeDrawer,
   refine: refineModal,
   'export-md': () => exportRoadmap('md'),
-  'export-json': () => exportRoadmap('json'),
+  'export-share': shareRoadmap,
+  'export-all': exportAll,
   'rm-del': async () => {
     const r = current();
     if (!(await confirmModal('Excluir roadmap?', `“${r.title}” e todo o progresso serão apagados.`))) return;
@@ -1039,10 +1072,32 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// Drop a .pathweaver (or .json) anywhere on the window to import it.
+let dragDepth = 0;
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+document.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); if (++dragDepth === 1) document.body.classList.add('drop-on'); });
+document.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('drop-on'); } });
+document.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+document.addEventListener('drop', async (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0; document.body.classList.remove('drop-on');
+  const files = [...e.dataTransfer.files].filter((f) => /\.(pathweaver|json)$/i.test(f.name));
+  if (!files.length) return toast('Arraste um arquivo .pathweaver exportado do PathWeaver.', 'err');
+  const got = [];
+  for (const f of files) {
+    try { got.push(...await window.pw.roadmaps.importText(await f.text())); }
+    catch (err) { toast(`${f.name}: ${ipcMsg(err)}`, 'err'); }
+  }
+  receiveImported(got);
+});
+window.pw.roadmaps.onOpened(({ roadmaps, error }) => (error ? toast(ipcMsg(error), 'err') : receiveImported(roadmaps)));
+
 // ---------- boot ----------
 (async function boot() {
   [state.roadmaps, state.settings] = await Promise.all([window.pw.roadmaps.list(), window.pw.settings.get()]);
   render();
+  try { receiveImported(await window.pw.roadmaps.pendingOpen()); } catch (e) { toast(ipcMsg(e), 'err'); }
   if (!state.settings.connected) {
     setTimeout(() => toast('Conecte o Claude em Config.'), 800);
   }

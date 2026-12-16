@@ -1,7 +1,7 @@
 {
   "name": "pathweaver",
   "productName": "PathWeaver",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "AI-powered desktop app that weaves personalized learning roadmaps with Claude — calibrated to your current level, target level and learning curve.",
   "main": "src/main.js",
   "author": "kodiq123",
@@ -52,8 +52,20 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true
-    }
+      "createDesktopShortcut": true,
+      "artifactName": "PathWeaver-Setup-${version}.${ext}",
+      "shortcutName": "PathWeaver",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "fileAssociations": [
+      {
+        "ext": "pathweaver",
+        "name": "PathWeaver Roadmap",
+        "description": "Roadmap do PathWeaver",
+        "role": "Editor"
+      }
+    ]
   },
   "repository": {
     "type": "git",

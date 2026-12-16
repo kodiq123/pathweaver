@@ -5,6 +5,15 @@ contextBridge.exposeInMainWorld('pw', {
     list: () => ipcRenderer.invoke('roadmaps:list'),
     save: (r) => ipcRenderer.invoke('roadmaps:save', r),
     remove: (id) => ipcRenderer.invoke('roadmaps:delete', id),
+    exportFile: (args) => ipcRenderer.invoke('roadmaps:exportFile', args),
+    importFile: () => ipcRenderer.invoke('roadmaps:importFile'),
+    importText: (text) => ipcRenderer.invoke('roadmaps:importText', text),
+    pendingOpen: () => ipcRenderer.invoke('roadmaps:pendingOpen'),
+    onOpened: (cb) => {
+      const fn = (_e, data) => cb(data);
+      ipcRenderer.on('roadmaps:opened', fn);
+      return () => ipcRenderer.removeListener('roadmaps:opened', fn);
+    },
   },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
@@ -34,7 +43,6 @@ contextBridge.exposeInMainWorld('pw', {
   },
   file: {
     export: (args) => ipcRenderer.invoke('file:export', args),
-    import: () => ipcRenderer.invoke('file:import'),
   },
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
   win: {

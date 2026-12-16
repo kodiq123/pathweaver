@@ -25,7 +25,8 @@ A desktop app for Windows that builds complete, personalized learning roadmaps w
 - **Manual mode.** Create roadmaps from scratch. Phases, topics, tasks, resources and notes can all be edited inline.
 - **Two views.** A **Timeline** with phases and progress, and a **Board** (To do / Doing / Done) with drag & drop.
 - **Progress tracking.** Progress is tracked per task, topic, phase and roadmap, with an hour count.
-- **Command palette** (`Ctrl+K`), keyboard shortcuts, and export to **Markdown** or **JSON** (plus JSON import).
+- **Share between PCs:** save one roadmap, or a backup of all of them, as a `.pathweaver` file, progress and notes included. On another PC, double-click the file, drag it onto the window, or use **Importar**.
+- **Command palette** (`Ctrl+K`), keyboard shortcuts, and export to **Markdown**.
 - **Local-first.** Everything stays on your PC. Your API key is encrypted with Windows DPAPI (Electron `safeStorage`).
 
 <table>
@@ -40,6 +41,12 @@ A desktop app for Windows that builds complete, personalized learning roadmaps w
 </table>
 
 ## 🚀 Getting started
+
+### Install (Windows)
+
+Download `PathWeaver-Setup-x.y.z.exe` from the [latest release](https://github.com/kodiq123/pathweaver/releases/latest) and run it. The installer isn't code-signed, so Windows SmartScreen may show a warning: click **More info → Run anyway**. It adds Start menu and desktop shortcuts and opens `.pathweaver` files with the app.
+
+### Run from source
 
 Requirements: **Node.js 20+** and Windows 10/11 (macOS/Linux should work too, but they are untested).
 
@@ -62,7 +69,7 @@ In Config you can also choose the model (**Claude Opus 5.5** by default, Sonnet 
 
 > Options 2 and 3 use the **Claude API**: a Claude Console account, separate from a claude.ai subscription. Usage is billed to that Console organization, just as with a key. Some claude.ai plans include monthly API credits you can claim on the Console.
 
-### Build an installer
+### Build the installer
 
 ```bash
 npm run dist       # NSIS installer in dist/
@@ -103,6 +110,13 @@ assets/icon.png
 
 Your data lives in `%APPDATA%/PathWeaver/` (`roadmaps.json`, `settings.json`).
 
+### Moving roadmaps to another PC
+
+- **One roadmap:** open it and click **⇪ Compartilhar**.
+- **Everything:** click **⇩ Backup** in the sidebar.
+
+Both save a `.pathweaver` file (plain JSON) with titles, phases, topics, status, completed tasks, notes and study guides. On the other PC, double-click the file, drag it onto the PathWeaver window, or click **⇪ Importar**. Imported roadmaps are added next to the ones already there, never replacing them. Your Claude connection and API key are not included.
+
 ---
 
 ## 🇧🇷 Em português
@@ -110,6 +124,10 @@ Your data lives in `%APPDATA%/PathWeaver/` (`roadmaps.json`, `settings.json`).
 O **PathWeaver** é um app desktop que cria roadmaps de estudo completos com o Claude, sob medida para o seu **nível atual**, o **nível que você quer alcançar**, a **curva de aprendizado** (leve, equilibrada ou intensa) e o **tempo disponível**. Você também pode montar roadmaps manualmente.
 
 **Como usar:** `npm install` e depois `npm start`. Em **Config**, escolha **Usar meu Claude Code** para usar sua assinatura do Claude, sem API (ou use o login do Console ou uma chave de API). Depois clique em **✦ Novo roadmap com Claude**, responda aos 4 passos e acompanhe o roadmap sendo gerado ao vivo. Clique em qualquer tópico para marcar tarefas, adicionar recursos e notas ou gerar um **guia de estudo** com o Claude. Use **Refinar com Claude** para ajustar o roadmap em linguagem natural.
+
+**Instalador:** baixe o `PathWeaver-Setup-x.y.z.exe` na [última release](https://github.com/kodiq123/pathweaver/releases/latest). Se o Windows SmartScreen avisar, clique em **Mais informações → Executar assim mesmo** (o instalador não tem assinatura digital).
+
+**Levar para outro PC:** **⇪ Compartilhar** (no roadmap aberto) ou **⇩ Backup** (todos, na barra lateral) salvam um arquivo `.pathweaver` com o progresso, as tarefas e as notas. No outro PC, dê dois cliques no arquivo, arraste-o para a janela ou use **⇪ Importar**.
 
 ## License
 

@@ -219,6 +219,85 @@ function hydrate(raw, base = {}) {
   };
 }
 
+// ---------- sharing (.pathweaver files) ----------
+const SHARE_EXT = 'pathweaver';
+const str = (v, max = 20000) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, max);
+const strList = (v) => (Array.isArray(v) ? v.map((x) => str(x, 2000)).filter(Boolean) : []);
+const STATUSES = new Set(['todo', 'doing', 'done']);
+const NODE_TYPES = new Set(['concept', 'practice', 'project', 'milestone']);
+
+/** Rebuilds an imported roadmap field by field: fresh ids, progress kept, anything unknown dropped. */
+function sanitizeRoadmap(r) {
+  if (!r || typeof r !== 'object' || !Array.isArray(r.phases)) return null;
+  const now = new Date().toISOString();
+  return {
+    id: uid(),
+    createdAt: str(r.createdAt, 40) || now,
+    updatedAt: now,
+    source: r.source === 'manual' ? 'manual' : 'ai',
+    profile: r.profile && typeof r.profile === 'object' ? JSON.parse(JSON.stringify(r.profile)) : null,
+    title: str(r.title, 300) || 'Roadmap importado',
+    subject: str(r.subject, 300),
+    summary: str(r.summary),
+    prerequisites: strList(r.prerequisites),
+    outcomes: strList(r.outcomes),
+    phases: r.phases.filter((p) => p && typeof p === 'object').map((p) => ({
+      id: uid(),
+      title: str(p.title, 300) || 'Fase',
+      description: str(p.description),
+      durationWeeks: Math.max(0, Number(p.durationWeeks) || 1),
+      nodes: (Array.isArray(p.nodes) ? p.nodes : []).filter((n) => n && typeof n === 'object').map((n) => ({
+        id: uid(),
+        title: str(n.title, 300) || 'Tópico',
+        description: str(n.description),
+        type: NODE_TYPES.has(n.type) ? n.type : 'concept',
+        estimatedHours: Math.max(0, Number(n.estimatedHours) || 1),
+        status: STATUSES.has(n.status) ? n.status : 'todo',
+        resources: (Array.isArray(n.resources) ? n.resources : []).filter((x) => x && typeof x === 'object').map((x) => ({
+          title: str(x.title, 500), url: /^https?:\/\//i.test(str(x.url)) ? str(x.url, 2000) : '', kind: str(x.kind, 20) || 'doc',
+        })),
+        tasks: (Array.isArray(n.tasks) ? n.tasks : []).map((t) => (typeof t === 'string'
+          ? { id: uid(), text: str(t, 2000), done: false }
+          : { id: uid(), text: str(t && t.text, 2000), done: !!(t && t.done) })).filter((t) => t.text),
+        notes: str(n.notes, 100000),
+        guide: str(n.guide, 200000),
+      })),
+    })),
+  };
+}
+
+/** Accepts a .pathweaver bundle, a single roadmap or an array of roadmaps; saves and returns them. */
+function importRoadmaps(text) {
+  let data;
+  try { data = JSON.parse(String(text).replace(/^﻿/, '')); } catch { throw new Error('O arquivo não é um roadmap válido (JSON corrompido).'); }
+  const raw = Array.isArray(data) ? data : data && Array.isArray(data.roadmaps) ? data.roadmaps : [data];
+  const items = raw.map(sanitizeRoadmap).filter(Boolean);
+  if (!items.length) throw new Error('Esse arquivo não contém roadmaps do PathWeaver.');
+  saveRoadmaps([...items, ...loadRoadmaps()]);
+  return items;
+}
+function importPaths(paths) {
+  const out = [];
+  for (const p of paths) {
+    const st = fs.statSync(p);
+    if (st.size > 50 * 1024 * 1024) throw new Error(`${path.basename(p)} é grande demais.`);
+    out.push(...importRoadmaps(fs.readFileSync(p, 'utf8')));
+  }
+  return out;
+}
+
+let rendererReady = false;
+const pendingOpen = [];
+const shareFilesIn = (argv) => argv.slice(1).filter((a) => /\.(pathweaver|json)$/i.test(a) && fs.existsSync(a));
+/** A .pathweaver opened from Explorer: import now if the UI is up, else queue it. */
+function openSharedFiles(files) {
+  if (!files.length) return;
+  const win = BrowserWindow.getAllWindows()[0];
+  if (!rendererReady || !win) { pendingOpen.push(...files); return; }
+  try { win.webContents.send('roadmaps:opened', { roadmaps: importPaths(files) }); }
+  catch (err) { win.webContents.send('roadmaps:opened', { error: err.message }); }
+}
+
 /** Keeps progress (status, done tasks, notes, guides) when Claude rewrites a roadmap. */
 function mergeProgress(oldR, newR) {
   const byTitle = new Map();
@@ -354,6 +433,40 @@ function registerIpc() {
     }
   });
 
+  // Share roadmaps as a .pathweaver file (JSON inside) — one roadmap or a full backup.
+  ipcMain.handle('roadmaps:exportFile', async (e, { ids, name }) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const all = loadRoadmaps();
+    const list = ids && ids.length ? all.filter((r) => ids.includes(r.id)) : all;
+    if (!list.length) throw new Error('Nenhum roadmap para exportar.');
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: `${name || 'roadmap'}.${SHARE_EXT}`,
+      filters: [
+        { name: 'Roadmap do PathWeaver', extensions: [SHARE_EXT] },
+        { name: 'JSON', extensions: ['json'] },
+      ],
+    });
+    if (canceled || !filePath) return null;
+    writeJson(filePath, { format: 'pathweaver', version: 1, exportedAt: new Date().toISOString(), roadmaps: list });
+    return { count: list.length, file: path.basename(filePath) };
+  });
+  ipcMain.handle('roadmaps:importFile', async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      filters: [{ name: 'Roadmap do PathWeaver', extensions: [SHARE_EXT, 'json'] }],
+      properties: ['openFile', 'multiSelections'],
+    });
+    if (canceled || !filePaths.length) return [];
+    return importPaths(filePaths);
+  });
+  ipcMain.handle('roadmaps:importText', (_e, text) => importRoadmaps(text));
+  // Files the app was opened with (double-click on a .pathweaver), queued until the UI is ready.
+  ipcMain.handle('roadmaps:pendingOpen', () => {
+    rendererReady = true;
+    const files = pendingOpen.splice(0);
+    return files.length ? importPaths(files) : [];
+  });
+
   ipcMain.handle('file:export', async (e, { name, content, ext }) => {
     const win = BrowserWindow.fromWebContents(e.sender);
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
@@ -363,18 +476,6 @@ function registerIpc() {
     if (canceled || !filePath) return false;
     fs.writeFileSync(filePath, content, 'utf8');
     return true;
-  });
-  ipcMain.handle('file:import', async (e) => {
-    const win = BrowserWindow.fromWebContents(e.sender);
-    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-      filters: [{ name: 'Roadmap JSON', extensions: ['json'] }], properties: ['openFile'],
-    });
-    if (canceled || !filePaths[0]) return null;
-    const r = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
-    if (!r || !Array.isArray(r.phases)) throw new Error('Arquivo não é um roadmap do PathWeaver.');
-    r.id = uid();
-    const list = loadRoadmaps(); list.unshift(r); saveRoadmaps(list);
-    return r;
   });
   ipcMain.handle('open:external', (_e, url) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -414,7 +515,21 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 
+// One window: opening a .pathweaver while the app runs hands the file to the running instance.
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+    openSharedFiles(shareFilesIn(argv));
+  });
+  pendingOpen.push(...shareFilesIn(process.argv));
+}
+
 app.whenReady().then(() => {
+  if (!gotLock) return;
   registerIpc();
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
